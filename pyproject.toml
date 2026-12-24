@@ -24,7 +24,17 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "pydantic>=2.9.0",
+    "httpx>=0.27.0",
+    "typer>=0.12.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/mirana1365/agentops-toolkit"
+Repository = "https://github.com/mirana1365/agentops-toolkit"
+Issues = "https://github.com/mirana1365/agentops-toolkit/issues"
+Changelog = "https://github.com/mirana1365/agentops-toolkit/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 api = [
@@ -36,7 +46,6 @@ dev = [
     "pytest-cov>=5.0.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
-    "httpx>=0.27.0",
 ]
 
 [project.scripts]
@@ -47,9 +56,10 @@ packages = ["src/agentops_toolkit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --strict-config"
+addopts = "-ra --strict-markers --strict-config -m 'not live'"
 markers = [
     "integration: marks integration tests (API and end-to-end workflows)",
+    "live: marks opt-in tests requiring live external model providers",
 ]
 
 [tool.ruff]
