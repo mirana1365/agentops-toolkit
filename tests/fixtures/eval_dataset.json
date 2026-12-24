@@ -1,0 +1,12 @@
+[
+  {
+    "id": "eval-1",
+    "prompt": "What is the capital of France?",
+    "expected": "paris"
+  },
+  {
+    "id": "eval-2",
+    "prompt": "Return JSON ok",
+    "expected": "ok"
+  }
+]

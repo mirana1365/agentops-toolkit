@@ -1,0 +1,18 @@
+[
+  {
+    "id": "france-capital",
+    "prompt": "What is the capital of France?",
+    "expected": "Paris",
+    "metadata": {
+      "category": "geography"
+    }
+  },
+  {
+    "id": "json-ok",
+    "prompt": "Return JSON ok",
+    "expected": "\"status\": \"ok\"",
+    "metadata": {
+      "category": "structured-output"
+    }
+  }
+]
