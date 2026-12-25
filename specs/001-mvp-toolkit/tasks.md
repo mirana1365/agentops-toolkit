@@ -1,7 +1,7 @@
 # Implementation Tasks: AgentOps Toolkit MVP (`001-mvp-toolkit`)
 
 - **Input**: [`plan.md`](plan.md), [`spec.md`](spec.md), [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md)
-- **Status**: Phase 0 Complete; Phase 1 In Progress — `T001` and `T002` complete, committed, pushed, and CI-verified on Python `3.11–3.14`; `T003`, `T004`, and `T005` complete (uncommitted, locally validated: `229 passed`; no remote CI run claimed); `T006`–`T024` not started
+- **Status**: Phase 0 Complete; Phase 1 In Progress — `T001` and `T002` complete, committed, pushed, and CI-verified on Python `3.11–3.14`; `T003`, `T004`, and `T005` complete and committed (`db4bbdb`, governance `18a389a`); `T006` complete (uncommitted, locally validated: `334 passed`; passed independent implementation and security audits; no remote CI run claimed); `T007`–`T024` not started
 - **Ordering**: Strict dependency order (Phase 0 → Phase 4). `[P]` marks tasks that can run in parallel once their dependencies finish.
 
 ## Reused Existing Artifacts (No Task Created — Zero Duplication)
@@ -83,7 +83,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Required Tests**: `tests/unit/test_core.py` — round-trip JSON serialization, boundary validation errors, `model_dump()`/`model_validate()`.
 - **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass; no `dataclasses` remaining in `core/models.py`. *(Implemented in `core/models.py`, additive exports in `core/__init__.py`, `tests/unit/test_core.py`, and two positional-to-keyword test edits in `tests/unit/test_storage.py` — uncommitted. Passed implementation, independent adversarial audit, and audit-fix pass. Local validation: `tests/unit/test_core.py` `109 passed`, full suite `229 passed`, `ruff check`/`format`, `mypy src` [34 source files], and `git diff --check` passed; no remote CI run claimed. Verified contracts: `extra="forbid"`, `frozen=True` [shallow immutability only], `strict=True`, JSON array deserialization via `model_validate_json()`, `ComparisonReport.metric_deltas` rejects non-finite floats, `canonical_json_sha256()` sets `allow_nan=False`, `AgentBenchmarkSummary` enforces five cross-field invariants, `AgentRun.run_id` rejects `""`, `DatasetCase.id` is optional and rejects `""` when supplied, and `EvaluationReport.evaluation_id`/`created_at` remain temporarily nullable until `T011`/`T017`. Deferred items tracked in `T011`, `T013`–`T016`, `T017`, and `T019`.)*
 
-### `T006` — Migrate Configuration to Pydantic v2 With TOML Precedence
+### `T006` — Migrate Configuration to Pydantic v2 With TOML Precedence *(Completed 2026-12-25 — uncommitted, locally validated)*
 - **Objective**: Implement deterministic `CLI > env > TOML > defaults` config loading with strict secret-key rejection in config files.
 - **Files / Modules Affected**: `src/agentops_toolkit/core/config.py`, `src/agentops_toolkit/core/__init__.py`
 - **Dependencies**: `T003`, `T004`, `T005`
@@ -92,7 +92,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - Rejects literal `api_key`, `token`, `password`, or `secret` keys in TOML files with `ConfigurationError` (allows `api_key_env`).
   - Supports `max_retries` (`0..5`), `allow_insecure_http`, `strict_no_tools`, `busy_timeout_ms`, `max_response_bytes`, `max_output_chars`.
 - **Required Tests**: `tests/unit/test_config.py` — precedence matrix tests, invalid types, secret-key rejection, missing file fallback.
-- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass.
+- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass. *(Implemented in `core/config.py`, additive `LogLevel` export in `core/__init__.py`, one-line direct-construction assertion update in `tests/unit/test_core.py`, and `tests/unit/test_config.py` — uncommitted. Passed independent implementation and security audits. Local validation: `tests/unit/test_config.py` `105 passed`, full suite `334 passed`, `ruff check`/`format`, `mypy --strict src` [34 source files], and `git diff --check` passed; no remote CI run claimed. Verified contract: `ConfigDict(extra="forbid", frozen=True, strict=True)`; `CLI > env > TOML > defaults` with replace-not-merge `explicit config_path > .agentops.toml > pyproject.toml [tool.agentops]`; `from_env()` loads env + defaults only (no ambient TOML); `A-08` resolved (`max_retries=2` default, `0..5`); recursive prohibited-key rejection with exact root-only `api_key_env` exemption and generic error message; direct `ToolkitConfig(...)` / `model_validate(...)` raises native `pydantic.ValidationError` while `load()`/`from_env()` translate validation, `TOMLDecodeError`, `UnicodeDecodeError`, and `OSError` safely to `ConfigurationError` without echoing untrusted `err["loc"]` keys or raw values. Performs no outbound URL, DNS, or SSRF validation; `ADR-008` remains `Proposed`, `OQ-08` remains `Partially Resolved`, and `T012` owns DNS-binding/SSRF and HTTP retry execution.)*
 
 ### `T007` — Extend Structural Protocols (`core/protocols.py`)
 - **Objective**: Update `ModelProvider`, `Evaluator`, and `RunStore` protocols to match MVP contracts.

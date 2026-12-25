@@ -6,7 +6,7 @@
 - **Status**: Draft — Pending Clarification & Spec Review
 - **Governing Constitution**: [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md) (`Approved v1.0.0`, ratified `2026-12-25`)
 - **Related Records**: [`specs/000-foundation/spec.md`](../000-foundation/spec.md), [`docs/decisions.md`](../../docs/decisions.md)
-- **Implementation Status**: Phase 0 (`T001`, `T002`) is complete, pushed, and CI-verified on Python `3.11–3.14`. Phase 1 `T003` (typed error hierarchy), `T004` (centralized security utilities), and `T005` (strict frozen Pydantic v2 models, including adversarial audit and audit-fix pass) are implemented and locally validated (uncommitted; full suite `229 passed`; no remote CI run claimed for `T003`–`T005`). Caller integration for `T004` remains pending in `T008`, `T012`, `T016`, and `T019`; `T005` deferred migration items remain tracked in `T011`, `T013`–`T016`, `T017`, and `T019`. `T006`–`T024` have not started. This document defines the complete target MVP contract.
+- **Implementation Status**: Phase 0 (`T001`, `T002`) is complete, pushed, and CI-verified on Python `3.11–3.14`. Phase 1 `T003` (typed error hierarchy), `T004` (centralized security utilities), and `T005` (strict frozen Pydantic v2 models) are complete and committed (`db4bbdb`, governance `18a389a`). `T006` (Pydantic v2 `ToolkitConfig` with TOML precedence and validation-error redaction) is complete, uncommitted, and locally validated (`334 passed`; passed independent implementation and security audits; no remote CI run claimed for `T006`). Caller integration for `T004` remains pending in `T008`, `T012`, `T016`, and `T019`; `T005` deferred migration items remain tracked in `T011`, `T013`–`T016`, `T017`, and `T019`. `T007`–`T024` have not started. This document defines the complete target MVP contract.
 
 ---
 
@@ -52,7 +52,7 @@ Identified before finalizing this specification against the approved Constitutio
 | **A-05** | Default storage of user prompt/output text in SQLite | Persist verbatim `prompt`/`output` by default (required for local inspection/replay), with opt-in `--content-mode hash|omit` for sensitive data. |
 | **A-06** | Plain `http://` policy for Ollama vs. remote OpenAI-compatible URLs | **Resolved**: Allow `http://` automatically for loopback (`127.0.0.1`, `localhost`, `::1`); require explicit opt-in via `--allow-insecure-http` (mapped directly to `validate_outbound_url(..., allow_insecure_http=...)`, no second setting) for non-loopback `http://` endpoints (otherwise `PolicyError`, exit `5`). Always block IPv4 `169.254.0.0/16` (including IPv4-mapped IPv6) and `metadata.google.internal` (case-insensitive, trailing-dot variants) with `PolicyError` and no override in `T004`. `T004` does not globally block RFC1918 private addresses (preserving local Ollama/LAN compatibility); provider-specific/user-configurable private-destination policy is a `T012` design concern. *(see `SEC-004` and `ADR-008`)*. |
 | **A-07** | Single-turn vs. multi-turn agent invocation | Core `ProviderRequest` and `BaseAgent` accept `messages: list[Message]`; MVP `PromptAgent` exposes single-turn convenience (`prompt` + optional `system_prompt`). Multi-turn memory loops deferred. |
-| **A-08** | Default HTTP retry count for billed OpenAI-compatible APIs | Default `max_retries = 2` on transient `429`, `502`, `503`, `504`, and connection resets/read timeouts **only** with explicit `Retry-After` honoring and configurable `--max-retries 0` to disable retries. *(Confirm if `0` is preferred for strict billing safety.)* |
+| **A-08** | Default HTTP retry count for billed OpenAI-compatible APIs | **Resolved** (`2026-12-25`): Default `max_retries = 2` with allowed range `0..5` (implemented in `ToolkitConfig` during `T006`; `0` disables retries). Transport retry/backoff and `Retry-After` honoring remain scheduled for `T012`. |
 | **A-09** | Storing `ProviderResponse.raw` in SQLite | Do **not** persist `raw` payload by default (saves disk, avoids unexpected vendor fields/secrets); opt-in `--store-raw` with key/pattern redaction. |
 | **A-10** | Batch/benchmark behavior on single-case provider error | Continue remaining cases (do not abort batch), record failing case with `status="error"` and score `0.0` / `passed=False`, include error count in summary, exit non-zero if error policy triggers. |
 
@@ -171,8 +171,8 @@ As a security-conscious user, I want the toolkit to reject unsafe URLs, block se
 
 ### Core & Configuration
 - **FR-001**: System MUST validate all core domain objects (`Message`, `TokenUsage`, `ProviderRequest`, `ProviderResponse`, `AgentRun`, `EvaluationResult`, `EvaluationReport`, `BenchmarkCase`, `BenchmarkSummary`, `RunManifest`, `ToolkitConfig`) using Pydantic v2 models with strict validation constraints (no silent coercion of invalid types).
-- **FR-002**: System MUST resolve configuration in strict precedence order: CLI flags > environment variables (`AGENTOPS_*`, `OPENAI_*`, `OLLAMA_*`) > optional local config file (`.agentops.toml` or `[tool.agentops]` in `pyproject.toml`) > defaults.
-- **FR-003**: Config files MUST NOT accept literal `api_key` values (only `api_key_env` variable names); encountering a raw secret key field (`api_key`, `token`, `password`) in a config file MUST raise `ConfigurationError`.
+- **FR-002**: System MUST resolve configuration in strict precedence order: CLI flags > environment variables (`AGENTOPS_*`, `OPENAI_*`, `OLLAMA_*`) > optional local config file > defaults. TOML source selection is strictly `explicit config_path > .agentops.toml > pyproject.toml [tool.agentops]` with **replace-not-merge** semantics (first matching source replaces lower-priority TOML sources; explicit `pyproject.toml` without `[tool.agentops]` yields defaults without falling back to `.agentops.toml`). `ToolkitConfig.from_env()` loads environment variables and defaults only (does not load ambient TOML); `ToolkitConfig.load()` applies full precedence (CLI `None` values are omitted while `False`/`0` override).
+- **FR-003**: TOML config files MUST NOT accept literal secret keys matching `api_key`, `token`, `password`, or `secret` (case-insensitive, hyphens normalized to underscores, checked recursively across nested tables and arrays); encountering a prohibited key MUST raise a generic `ConfigurationError` without echoing the key name or value. Only the exact root-level key `api_key_env` (at TOML root or `[tool.agentops]` in `pyproject.toml`, not nested/array/hyphenated/uppercase variants) is exempt and accepts only an environment-variable name. Direct `ToolkitConfig(...)` / `model_validate(...)` raises native `pydantic.ValidationError`, while `load()` and `from_env()` translate validation, TOML decode, UTF-8 decode, and `OSError` failures into `ConfigurationError` without leaking untrusted `err["loc"]` keys, raw values, file contents, or OS error details.
 - **FR-004**: System MUST maintain a `schema_version` field on serialized run, manifest, evaluation, benchmark, and JSON-log outputs (starting at `"1.0"`).
 
 ### Provider Abstraction
@@ -222,7 +222,7 @@ As a security-conscious user, I want the toolkit to reject unsafe URLs, block se
 
 ### Error Handling & Retries
 - **FR-038**: All domain failures MUST raise typed subclasses of `ToolkitError` (§10.1) with structured error codes and secret-free messages.
-- **FR-039**: HTTP providers MUST implement bounded retry with exponential backoff + jitter + `Retry-After` cap for transient failures (§10.2), configurable via `max_retries` (including `0` to disable). `[NEEDS CLARIFICATION: confirm A-08]`
+- **FR-039**: HTTP providers MUST implement bounded retry with exponential backoff + jitter + `Retry-After` cap for transient failures (§10.2), configurable via `max_retries` (`0..5`, default `2`; `0` disables retries — `A-08` resolved `2026-12-25`, transport execution in `T012`).
 
 ### Security & Secrets
 - **FR-040**: System MUST validate outbound HTTP URLs (`http`/`https` only, non-empty host, no embedded `user:pass@` credentials in logged/persisted URLs, no query strings in error labels).
@@ -577,7 +577,7 @@ erDiagram
   - `ProviderBadRequestError` (`400`, `404`, `422`) — **not retryable**
   - `ProviderResponseError` (invalid JSON, missing `choices`/`message.content`, schema mismatch) — **not retryable**
 
-### 10.2 Retry & Backoff Policy `[NEEDS CLARIFICATION: confirm A-08]`
+### 10.2 Retry & Backoff Policy *(A-08 resolved `2026-12-25`; config default/range in `T006`, transport execution in `T012`)*
 - Default `max_retries = 2` (configurable `0..5`; `0` disables retries completely).
 - Eligible: `429`, `502`, `503`, `504`, `httpx.ConnectError`, `httpx.ReadTimeout`, `httpx.RemoteProtocolError` (never `400/401/403/404/422` or malformed JSON).
 - Backoff formula: `min(max_delay_s, base_delay_s * 2^(attempt-1)) + uniform(0, jitter_s)` with `base_delay_s=0.5`, `max_delay_s=10.0`, `jitter_s=0.25`.
@@ -613,7 +613,7 @@ erDiagram
 - **SEC-006 (Output/Report Escaping)**: Escape `|` and newlines in Markdown cells; neutralize CSV spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading `'` when exporting CSV.
 - **SEC-007 (No Autonomous Tool Execution)**: MVP provides zero shell/subprocess/filesystem/network/code tool execution. Tool-call payloads from models are never invoked. Any future tool-execution feature requires a separate ratified security spec (explicit opt-in, allowlist, schema validation, timeout, sandbox, audit log).
 - **SEC-008 (Optional Content Privacy)**: `--content-mode hash|omit` allows persisting SHA-256 hashes (or empty marker) instead of raw prompt/output text for sensitive workloads.
-- **SEC-009 (Safe Config Files)**: `.agentops.toml` is parsed with stdlib `tomllib` (no code execution / no `eval`), rejects unknown secret-bearing keys, and never executes hooks.
+- **SEC-009 (Safe Config Files)**: `.agentops.toml` and `pyproject.toml [tool.agentops]` are parsed with stdlib `tomllib` (no code execution / no `eval`), translating `TOMLDecodeError`, `UnicodeDecodeError`, and `OSError` safely to `ConfigurationError`, recursively rejecting prohibited secret-bearing keys (exempting only exact root-level `api_key_env`) with a generic error message, and never executing hooks. `ToolkitConfig` performs no outbound URL, DNS, or SSRF validation at config-load time; outbound transport protections remain `T012`.
 
 ---
 
@@ -696,4 +696,4 @@ All default tests run under `pytest` with **zero network access**, **zero API ke
 - `uv` is the primary development/CI dependency manager while standard PEP 621 `pyproject.toml` keeps `pip install` working.
 - Accepted baseline governance (`docs/decisions.md`, `2026-12-25`): `ADR-002` / `OQ-01` (Option B — incremental layer-by-layer migration, validated independently), `ADR-005` / `OQ-02` (Option A — freeze `api/app.py` until Phase 5, keep `api/service.py` facade), `ADR-009` / `OQ-03` (Option B — retain manually maintained Spec Kit structure; do not run `specify init --here` unless needed), and `ADR-003` / `OQ-04` (`uv.lock` and `uv`-based CI implemented in `T001` [`b6d72a2`], `setup-uv` pinned to `v10.4.2` SHA in `5576cd6`, pushed, and remote CI passed on Python `3.11–3.14`; `T002` [`3c29f14`] synchronized `AGENTS.md`, `README.md`, and `docs/architecture.md` and passed remote CI on Python `3.11–3.14`).
 - Optional FastAPI, LLM-as-judge, streaming responses, multi-turn agent loops, tool execution, and any web UI are deferred beyond MVP.
-- `A-06` is resolved (see `ADR-008` and `SEC-004`); proposed defaults for `A-01`–`A-05` and `A-07`–`A-10` remain open to maintainer override prior to locking this spec from `Draft` to `Approved`.
+- `A-06` and `A-08` are resolved (see `ADR-008`, `SEC-004`, and `docs/decisions.md`); proposed defaults for `A-01`–`A-05`, `A-07`, `A-09`, and `A-10` remain open to maintainer override prior to locking this spec from `Draft` to `Approved`.
