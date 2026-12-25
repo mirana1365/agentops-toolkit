@@ -1,6 +1,6 @@
 """Core domain models, configuration, errors, and protocols."""
 
-from agentops_toolkit.core.config import ToolkitConfig
+from agentops_toolkit.core.config import LogLevel, ToolkitConfig
 from agentops_toolkit.core.errors import (
     AgentExecutionError,
     ConfigurationError,
@@ -66,6 +66,7 @@ __all__ = [
     "EvaluationResult",
     "Evaluator",
     "EvaluatorSpec",
+    "LogLevel",
     "Message",
     "ModelProvider",
     "NotFoundError",

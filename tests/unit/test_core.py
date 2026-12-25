@@ -92,7 +92,7 @@ def test_toolkit_config_from_env() -> None:
 def test_toolkit_config_rejects_invalid_timeout() -> None:
     with pytest.raises(ConfigurationError):
         ToolkitConfig.from_env({"AGENTOPS_TIMEOUT_SECONDS": "not-a-number"})
-    with pytest.raises(ConfigurationError):
+    with pytest.raises(PydanticValidationError):
         ToolkitConfig(request_timeout_seconds=0)
 
 
