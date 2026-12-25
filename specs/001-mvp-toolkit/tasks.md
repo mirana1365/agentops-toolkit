@@ -1,7 +1,7 @@
 # Implementation Tasks: AgentOps Toolkit MVP (`001-mvp-toolkit`)
 
 - **Input**: [`plan.md`](plan.md), [`spec.md`](spec.md), [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md)
-- **Status**: Baseline Stabilization — `T001` complete (uncommitted); `T002`–`T024` not started (no `src/` application code modified)
+- **Status**: Phase 0 Complete; Phase 1 In Progress — `T001` and `T002` complete, committed, pushed, and CI-verified on Python `3.11–3.14`; `T003`, `T004`, and `T005` complete (uncommitted, locally validated: `229 passed`; no remote CI run claimed); `T006`–`T024` not started
 - **Ordering**: Strict dependency order (Phase 0 → Phase 4). `[P]` marks tasks that can run in parallel once their dependencies finish.
 
 ## Reused Existing Artifacts (No Task Created — Zero Duplication)
@@ -19,9 +19,9 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 
 ## Phase 0: Toolchain & Governance Closeout
 
-*Gate: `OQ-01`–`OQ-04` resolved (`2026-12-25`): incremental layer-by-layer migration (`ADR-002` Option B), frozen `api/app.py` (`ADR-005` Option A), manual Spec Kit structure (`ADR-009` Option B), and `uv.lock`/CI (`ADR-003`, implemented in `T001`, uncommitted/pending remote CI). Each layer task MUST be validated independently before starting the next.*
+*Gate: `OQ-01`–`OQ-04` resolved (`2026-12-25`): incremental layer-by-layer migration (`ADR-002` Option B), frozen `api/app.py` (`ADR-005` Option A), manual Spec Kit structure (`ADR-009` Option B), and `uv.lock`/CI (`ADR-003`, implemented in `T001` [`b6d72a2`], `setup-uv` pinned in `5576cd6`, pushed, and remote CI passed on Python `3.11–3.14`). `T002` (`3c29f14`) is also complete, pushed, and CI-verified on Python `3.11–3.14`. Each layer task MUST be validated independently before starting the next.*
 
-### `T001` — Add Core Runtime Dependencies, `uv.lock`, and CI Lockfile Sync *(Completed 2026-12-25 — uncommitted)*
+### `T001` — Add Core Runtime Dependencies, `uv.lock`, and CI Lockfile Sync *(Completed 2026-12-25 — `b6d72a2`; CI pin `5576cd6`, pushed & CI passed)*
 - **Objective**: Align packaging and CI with Constitution v1.0.0 (`uv`, `pydantic`, `httpx`, `typer`) and add real repository URLs.
 - **Files / Modules Affected**: `pyproject.toml`, `uv.lock` (new), `.github/workflows/ci.yml`, `tests/unit/test_packaging.py` (new)
 - **Dependencies**: None *(reconciled in `ADR-002`/`ADR-003`)*
@@ -31,9 +31,9 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - `uv.lock` generated and committed; CI uses `uv sync --frozen` across Python `3.11–3.14`.
   - `pytest` default config excludes `live` marker (`-m "not live"`).
 - **Required Tests**: Run existing test suite under `uv run pytest` (baseline regression check) and verify lockfile integrity (`uv lock --check`).
-- **Definition of Done**: `uv sync --frozen`, `uv lock --check`, `ruff check .`, `mypy`, and existing `pytest` pass cleanly *(local checks verified `2026-12-25`: 25 passed; remote CI pending baseline commit/push)*.
+- **Definition of Done**: `uv sync --frozen`, `uv lock --check`, `ruff check .`, `mypy`, and existing `pytest` pass cleanly *(committed in `b6d72a2`, `astral-sh/setup-uv` pinned to `v10.4.2` SHA in `5576cd6`, pushed, and remote CI passed on Python `3.11–3.14`; local checks verified `2026-12-25`: 25 passed)*.
 
-### `T002` — Sync Repository Guidance & Architecture Docs `[P]`
+### `T002` — Sync Repository Guidance & Architecture Docs `[P]` *(Completed 2026-12-25 — `3c29f14`, pushed & CI passed)*
 - **Objective**: Remove stdlib-only / `BenchmarkResult` drift in repo documentation once `T001` is accepted.
 - **Files / Modules Affected**: `AGENTS.md`, `README.md`, `docs/architecture.md`
 - **Dependencies**: `T001`
@@ -42,13 +42,13 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - `README.md` removes "dependency-free / zero-dependency" claims and documents `uv` setup.
   - `docs/architecture.md` matches the actual module layout in `plan.md` §1 and removes nonexistent `BenchmarkResult` reference.
 - **Required Tests**: Doc link check (`git diff` review + confirm all referenced paths exist).
-- **Definition of Done**: Zero contradiction between Constitution v1.0.0, `AGENTS.md`, `README.md`, and `docs/architecture.md`.
+- **Definition of Done**: Zero contradiction between Constitution v1.0.0, `AGENTS.md`, `README.md`, and `docs/architecture.md`. *(Committed in `3c29f14`, pushed, and remote CI passed on Python `3.11–3.14`.)*
 
 ---
 
 ## Phase 1: Core Errors, Security, Models, Config, Observability & SQLite
 
-### `T003` — Expand Typed Error Hierarchy
+### `T003` — Expand Typed Error Hierarchy *(Completed 2026-12-25 — uncommitted, locally validated)*
 - **Objective**: Add structured `error_code`, `retryable` flag, `PolicyError`, and granular `Provider*Error` subclasses.
 - **Files / Modules Affected**: `src/agentops_toolkit/core/errors.py`, `src/agentops_toolkit/core/__init__.py`
 - **Dependencies**: `T001`
@@ -56,22 +56,22 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - Every `ToolkitError` exposes `code: str` and `retryable: bool`.
   - Subclasses cover `ConfigurationError`, `ValidationError`, `PolicyError`, `NotFoundError`, `StorageError`, `AgentExecutionError`, `ProviderError`, `ProviderAuthError`, `ProviderRateLimitError`, `ProviderServerError`, `ProviderTimeoutError`, `ProviderConnectionError`, `ProviderBadRequestError`, `ProviderResponseError`.
 - **Required Tests**: `tests/unit/test_core.py` — verify inheritance, `code`, and `retryable` defaults for every subclass.
-- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass; no circular imports.
+- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass; no circular imports. *(Implemented in `core/errors.py`, `core/__init__.py`, and `tests/unit/test_core.py` — uncommitted. Local validation: `tests/unit/test_core.py` 47 passed, full suite 167 passed, `ruff check`/`format`, `mypy`, and `git diff --check` passed.)*
 
-### `T004` — Create Centralized Security Utilities (`core/security.py`) `[P]`
+### `T004` — Create Centralized Security Utilities (`core/security.py`) `[P]` *(Completed 2026-12-25 — uncommitted, locally validated)*
 - **Objective**: Provide one canonical module for secret scrubbing, URL/SSRF validation, output truncation, and report escaping.
 - **Files / Modules Affected**: `src/agentops_toolkit/core/security.py` (new), `src/agentops_toolkit/core/__init__.py`
 - **Dependencies**: `T003`
 - **Acceptance Criteria**:
-  - `redact_mapping()` redacts sensitive keys (exempting exact `prompt_tokens`, `completion_tokens`, `total_tokens`) and recursively scrubs values.
-  - `scrub_text()` replaces registered secret values, `Bearer ...`, and `sk-...` patterns with `[REDACTED]`.
-  - `validate_outbound_url()` permits only `http`/`https`, allows plain `http://` only for loopback (`127.0.0.1`, `localhost`, `::1`) unless `allow_insecure_http=True`, rejects link-local metadata endpoints (`169.254.169.254`, `metadata.google.internal`), and strips `user:pass@` and `?query=` in `safe_endpoint_label()`.
-  - `truncate_output()` truncates strings beyond `max_chars` returning `(text, truncated)`.
+  - `redact_mapping(fields: Mapping[str, Any], *, secrets: Collection[str] | None = None) -> dict[str, Any]` redacts sensitive keys (exempting exact `prompt_tokens`, `completion_tokens`, `total_tokens`) and recursively scrubs mappings, lists, and tuples while preserving list/tuple structure.
+  - `scrub_text(text: str, *, secrets: Collection[str] | None = None) -> str` replaces supplied secret values, `Bearer ...`, and `sk-...` patterns with `[REDACTED]`.
+  - `validate_outbound_url(url: str, *, allow_insecure_http: bool = False) -> str` returns the validated original URL string (CLI `--allow-insecure-http` maps directly to `allow_insecure_http`, no second independent setting); raises `ConfigurationError` for malformed URLs, missing hosts, and unsupported schemes; raises `PolicyError` for disallowed non-loopback plain `http://` (unless `allow_insecure_http=True`) and for blocked destinations (complete IPv4 `169.254.0.0/16` after IPv4-mapped IPv6 normalization, and `metadata.google.internal` case-insensitive including trailing-dot variants), with no metadata override even when `allow_insecure_http=True`. Must not globally block RFC1918 private addresses (preserves Ollama/LAN compatibility; provider-specific/user-configurable private-destination policy is deferred to `T012`). Does not claim DNS-rebinding protection (`T012` MUST bind connections to the validated destination or use an explicitly documented fail-closed approach). `safe_endpoint_label()` strips `user:pass@` and `?query=`.
+  - `truncate_output(text: str, max_chars: int = 1_048_576) -> tuple[str, bool]` truncates strings beyond `max_chars` returning `(text, truncated)`.
   - `escape_markdown_cell()` escapes `|` and newlines; `escape_csv_cell()` neutralizes `=`, `+`, `-`, `@`, `\t`, `\r` prefixes.
 - **Required Tests**: `tests/unit/test_security.py` — cover every function including IPv4/IPv6 loopback, metadata IPs, nested dicts, secrets in strings, RTL Unicode, and CSV formula payloads.
-- **Definition of Done**: 100% pass on security unit tests, `mypy --strict`, and `ruff`.
+- **Definition of Done**: 100% pass on security unit tests, `mypy --strict`, and `ruff`. *(Implemented in `core/security.py`, additive exports in `core/__init__.py`, and `tests/unit/test_security.py` — uncommitted. Local validation: `tests/unit/test_security.py` 98 passed, full suite 167 passed, `ruff check`/`format`, `mypy` [34 source files], and `git diff --check` passed. Caller integration remains pending in `T008`, `T012`, `T016`, and `T019`. No DNS resolution/rebinding protection exists in `T004`; non-mapped IPv6 link-local addresses, IPv6 cloud metadata destinations, alternative numeric IP encodings, and RFC1918 destination policy remain `T012` obligations.)*
 
-### `T005` — Migrate Core Domain & Reproducibility Models to Pydantic v2 `[P]`
+### `T005` — Migrate Core Domain & Reproducibility Models to Pydantic v2 `[P]` *(Completed 2026-12-25 — uncommitted, locally validated)*
 - **Objective**: Replace dataclasses in `core/models.py` with strict frozen Pydantic v2 models including manifest, dataset, benchmark, and comparison schemas.
 - **Files / Modules Affected**: `src/agentops_toolkit/core/models.py`, `src/agentops_toolkit/core/__init__.py`
 - **Dependencies**: `T003`
@@ -81,7 +81,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - `content_mode` (`"full"|"hash"|"omit"`) and SHA-256 helpers implemented; `usage_reported`, `requested_model`, `truncated`, `tool_calls_ignored`, `error_code` fields present.
   - Strict validation rejects empty prompts, negative tokens, `temperature` outside `[0.0, 2.0]`, and `max_tokens <= 0`.
 - **Required Tests**: `tests/unit/test_core.py` — round-trip JSON serialization, boundary validation errors, `model_dump()`/`model_validate()`.
-- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass; no `dataclasses` remaining in `core/models.py`.
+- **Definition of Done**: `mypy --strict`, `ruff`, and unit tests pass; no `dataclasses` remaining in `core/models.py`. *(Implemented in `core/models.py`, additive exports in `core/__init__.py`, `tests/unit/test_core.py`, and two positional-to-keyword test edits in `tests/unit/test_storage.py` — uncommitted. Passed implementation, independent adversarial audit, and audit-fix pass. Local validation: `tests/unit/test_core.py` `109 passed`, full suite `229 passed`, `ruff check`/`format`, `mypy src` [34 source files], and `git diff --check` passed; no remote CI run claimed. Verified contracts: `extra="forbid"`, `frozen=True` [shallow immutability only], `strict=True`, JSON array deserialization via `model_validate_json()`, `ComparisonReport.metric_deltas` rejects non-finite floats, `canonical_json_sha256()` sets `allow_nan=False`, `AgentBenchmarkSummary` enforces five cross-field invariants, `AgentRun.run_id` rejects `""`, `DatasetCase.id` is optional and rejects `""` when supplied, and `EvaluationReport.evaluation_id`/`created_at` remain temporarily nullable until `T011`/`T017`. Deferred items tracked in `T011`, `T013`–`T016`, `T017`, and `T019`.)*
 
 ### `T006` — Migrate Configuration to Pydantic v2 With TOML Precedence
 - **Objective**: Implement deterministic `CLI > env > TOML > defaults` config loading with strict secret-key rejection in config files.
@@ -145,9 +145,10 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Acceptance Criteria**:
   - Sets `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = <ms>`, and `PRAGMA journal_mode = WAL` (file DBs).
   - Plain `INSERT` on `runs` and `manifests` (removes `INSERT OR REPLACE`); duplicate `run_id` raises `StorageError` and leaves existing `evaluations` untouched.
+  - Preserves all v1 `AgentRun` fields (incl. `status="cancelled"` round-tripping without coercion to `"ok"`, and `content_mode="hash"|"omit"` round-tripping cleanly) and resolves `EvaluationReport` identity (`evaluation_id`) and timestamp (`created_at`) persistence.
   - 100% parameterized SQL; supports `manifests`, `benchmarks`, `benchmark_items`, `evaluations`, `spans`, `prune_runs` (with orphan cleanup + optional `vacuum`), and `export_runs`.
   - Handles `created_at` ties deterministically via `(created_at DESC, rowid DESC)`.
-- **Required Tests**: `tests/unit/test_storage.py` — SQL injection payloads, duplicate-`run_id` non-cascade check, `busy_timeout` lock contention, `content_mode` (`full`/`hash`/`omit`), `prune --dry-run` vs. real + orphan cleanup.
+- **Required Tests**: `tests/unit/test_storage.py` — SQL injection payloads, duplicate-`run_id` non-cascade check, `busy_timeout` lock contention, all v1 `AgentRun` fields incl. `status="cancelled"` and `content_mode` (`full`/`hash`/`omit`) round-trips, `EvaluationReport` identity/timestamp persistence, storage migration compatibility, `prune --dry-run` vs. real + orphan cleanup.
 - **Definition of Done**: `mypy --strict`, `ruff`, and SQLite unit tests pass (`SC-009`, `SC-013` backend criteria met).
 
 ---
@@ -160,7 +161,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Dependencies**: `T003`, `T004`, `T006`
 - **Acceptance Criteria**:
   - Uses `httpx.Client(follow_redirects=False, timeout=...)` accepting optional injected `httpx.BaseTransport` and `sleep` callable.
-  - Calls `core.security.validate_outbound_url()`; rejects `3xx` redirects with `PolicyError`.
+  - Calls `core.security.validate_outbound_url()`; rejects `3xx` redirects with `PolicyError`. The connection must be bound to the validated destination so that DNS resolution changes or rebinding cannot bypass the SSRF policy. If the selected HTTPX architecture cannot guarantee this, use an explicitly documented fail-closed approach. Explicitly evaluate non-mapped IPv6 link-local addresses, IPv6 cloud metadata destinations, and alternative numeric IP encodings (outside the verified `T004` baseline), and define provider-specific/user-configurable RFC1918 destination policy.
   - Streams response check to reject payloads `> max_response_bytes` with `PolicyError`.
   - Retries `429`, `502`, `503`, `504`, `ConnectError`, `ReadTimeout`, `RemoteProtocolError` up to `max_retries` with exponential backoff + jitter + `Retry-After` cap (`<= 30s`).
   - Maps HTTP/network/JSON errors to typed `Provider*Error` using `safe_endpoint_label()` (zero header/key/body leaks).
@@ -172,7 +173,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Files / Modules Affected**: `src/agentops_toolkit/providers/base.py`, `src/agentops_toolkit/providers/mock.py`, `src/agentops_toolkit/providers/__init__.py`
 - **Dependencies**: `T005`, `T007`
 - **Acceptance Criteria**:
-  - `FakeProvider` supports response map, responder callable, scripted exception sequence, simulated latency, `capabilities`, and `call_history`.
+  - `FakeProvider` supports response map, responder callable, scripted exception sequence, simulated latency, `capabilities`, and `call_history`; accurately sets `usage_reported` to reflect whether usage was actually supplied.
   - `MockProvider` exported as alias/subclass for backward compatibility.
 - **Required Tests**: `tests/unit/test_providers.py` — `FakeProvider` determinism, scripted errors, model override resolution.
 - **Definition of Done**: `mypy --strict`, `ruff`, and provider tests pass.
@@ -183,7 +184,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Dependencies**: `T012`, `T013`
 - **Acceptance Criteria**:
   - Honors `ToolkitConfig.openai_base_url`, `api_key_env`, `allow_insecure_http`, and `max_retries`.
-  - Sets `usage_reported=False` when `usage` absent; maps `seed`, `finish_reason`, `system_fingerprint`.
+  - Sets `usage_reported=True` only when `usage` is actually supplied by the provider and `usage_reported=False` when absent; maps `seed`, `finish_reason`, `system_fingerprint`.
   - Detects non-empty `tool_calls` → sets `tool_calls_ignored=True` (never executes).
   - Secret-free `__repr__` and error messages (including `extra_headers`).
 - **Required Tests**: `tests/contract/test_provider_contracts.py` (new) — shared 12-case `httpx.MockTransport` matrix run against `OpenAICompatibleProvider`.
@@ -195,7 +196,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Dependencies**: `T012`, `T013`
 - **Acceptance Criteria**:
   - Defaults to `http://127.0.0.1:11434` (`is_local=True`, `requires_auth=False`, loopback HTTP allowed).
-  - Maps `temperature`, `max_tokens` (`num_predict`), `seed`, `prompt_eval_count`/`eval_count` (`usage_reported`).
+  - Maps `temperature`, `max_tokens` (`num_predict`), `seed`, `prompt_eval_count`/`eval_count` (setting `usage_reported=True` only when usage fields are actually supplied, otherwise `False`).
   - Detects non-empty `message.tool_calls` → sets `tool_calls_ignored=True` (never executes).
 - **Required Tests**: `tests/contract/test_provider_contracts.py` — same shared 12-case `httpx.MockTransport` matrix parametrized for `OllamaProvider`.
 - **Definition of Done**: All 12 contract cases (`SC-003`), `mypy --strict`, and `ruff` pass.
@@ -206,7 +207,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Dependencies**: `T007`, `T008`, `T013`
 - **Acceptance Criteria**:
   - `BaseAgent.invoke` accepts `str | Sequence[Message]`; `PromptAgent` adds `seed` and `timeout_seconds`.
-  - Records resolved `model` (and `requested_model`), `usage_reported`, `truncated`, `tool_calls_ignored`, `error_code`, scrubbed `error`.
+  - Records resolved `model` (and `requested_model`), preserves `usage_reported` semantics from `ProviderResponse`, and records `truncated`, `tool_calls_ignored`, `error_code`, scrubbed `error`.
   - `--strict-no-tools` (`strict_no_tools=True`) raises/records `PolicyError` when `tool_calls_ignored=True`.
   - Supports `content_mode` (`full`/`hash`/`omit`), persists spans when `store` attached, emits `agent_run_completed`/`agent_run_failed`/`tool_calls_ignored` events.
   - Handles `KeyboardInterrupt` by persisting `status="cancelled"` and re-raising.
@@ -225,7 +226,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
   - All 5 evaluators expose `version="1.0"` and `config: dict[str, Any]`.
   - Non-`"ok"` runs automatically evaluate as `passed=False`, `score=0.0`, `reason="run_status=<status>"`.
   - `ExactMatchEvaluator` supports `collapse_whitespace`; `RegexEvaluator` validates syntax at init and caps input length.
-  - `EvaluationSuite.specs()` emits `list[EvaluatorSpec]` for `RunManifest`.
+  - `EvaluationSuite.specs()` emits `list[EvaluatorSpec]` for `RunManifest`; resolves `EvaluationReport` identity (`evaluation_id`) and timestamp (`created_at`) generation and required-field semantics alongside `T011`.
   - `build_evaluator()` lives in `evaluation/registry.py` (re-exported by `evaluation`).
 - **Required Tests**: `tests/unit/test_evaluation.py` — error-run guard, `collapse_whitespace`, invalid regex, `EvaluationSuite.specs()`, `build_evaluator()`.
 - **Definition of Done**: `mypy --strict`, `ruff`, and evaluation unit tests pass.
@@ -247,6 +248,7 @@ The following files from commit `e968f8c` are reused as-is and intentionally hav
 - **Dependencies**: `T004`, `T010`, `T011`, `T016`, `T017`, `T018`
 - **Acceptance Criteria**:
   - Executes `agents × cases × repeats` sequentially (`concurrency=1`); supports `--fail-fast` vs. error isolation (`status="partial_error"`).
+  - Splits monolithic `benchmark/__init__.py` and resolves the duplicate `AgentBenchmarkSummary` type between `core` and `benchmark` (reusing `core.models.AgentBenchmarkSummary`).
   - Fixes `e968f8c` bug: records actual `resolved_models` returned by provider.
   - Computes `pass_rate`, `all_pass_rate`, `mean_score`, `std_dev_score`, `p50_latency_ms`, `p95_latency_ms`, token totals, optional user-supplied `--pricing` cost.
   - Persists immutable `RunManifest`, `benchmark`, `benchmark_items`, and `evaluations` (flush & mark `status="aborted"` on `SIGINT`).

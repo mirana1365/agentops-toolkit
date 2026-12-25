@@ -5,7 +5,7 @@
 - **Spec**: [`specs/001-mvp-toolkit/spec.md`](spec.md)
 - **Constitution**: [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md) (`Approved v1.0.0`)
 - **Decisions Log**: [`docs/decisions.md`](../../docs/decisions.md)
-- **Implementation Status**: **PLANNING ONLY — No code has been modified or implemented.**
+- **Implementation Status**: **Phase 0 complete; Phase 1 in progress** — `T001` (`b6d72a2`, CI pin `5576cd6`) and `T002` (`3c29f14`) are complete, pushed, and CI-verified on Python `3.11–3.14`. `T003` (`core/errors.py`, `core/__init__.py`, `tests/unit/test_core.py`), `T004` (`core/security.py`, `core/__init__.py`, `tests/unit/test_security.py`), and `T005` (`core/models.py`, `core/__init__.py`, `tests/unit/test_core.py`, two keyword-arg test edits in `tests/unit/test_storage.py`, including adversarial audit and audit-fix pass) are implemented and locally validated (uncommitted: `229 passed`, `ruff check`/`format`, `mypy src` across 34 source files, `git diff --check`; no remote CI run claimed for `T003`–`T005`). `T006`–`T024` (including `T004` caller integration in `T008`, `T012`, `T016`, `T019` and `T005` deferred migration items in `T011`, `T013`–`T016`, `T017`, `T019`) have not started. Sections below preserve the original planning baseline against commit `e968f8c`.
 
 ## Summary
 
@@ -127,7 +127,7 @@ agentops-toolkit/
 | Component / Interface | Location | Primary Responsibility | Does NOT Do |
 | --- | --- | --- | --- |
 | `ToolkitConfig` | `core/config.py` | Load & validate config with precedence `CLI > env > TOML > defaults`; forbid raw secrets in TOML | Read API key values into config files or logs |
-| `Security Helpers` | `core/security.py` | `redact_mapping`, `scrub_text`, `validate_outbound_url`, `truncate_output`, `escape_markdown_cell`, `escape_csv_cell` | Perform network IO or persist state |
+| `Security Helpers` | `core/security.py` | `redact_mapping`, `scrub_text`, `validate_outbound_url`, `safe_endpoint_label`, `truncate_output`, `escape_markdown_cell`, `escape_csv_cell` | Perform network IO, DNS resolution / rebinding protection, or persist state |
 | `ModelProvider` (Protocol) | `core/protocols.py` | Vendor-neutral `generate(ProviderRequest) -> ProviderResponse` + `capabilities` | Manage SQLite, retries outside HTTP layer, or tool execution |
 | `ProviderRegistry` | `providers/registry.py` | Register/lookup/list named providers with duplicate guard | Construct env-dependent clients implicitly |
 | `HttpJsonClient` | `providers/http.py` | Execute POST JSON via HTTPX with timeouts, `follow_redirects=False`, byte cap, retry/backoff, `MockTransport` hook | Know OpenAI or Ollama response schemas |
@@ -169,7 +169,8 @@ agentops-toolkit/
 | `400`, `404`, `422` | `ProviderBadRequestError` | `PROVIDER_BAD_REQUEST` | No |
 | Connect error / reset / read timeout | `ProviderConnectionError` / `ProviderTimeoutError` | `PROVIDER_CONNECTION` / `PROVIDER_TIMEOUT` | Yes |
 | Invalid JSON / missing `content` | `ProviderResponseError` | `PROVIDER_RESPONSE` | No |
-| `3xx` redirect / oversize / disallowed URL | `PolicyError` | `POLICY_ERROR` | No (exit `5`) |
+| Malformed URL / missing host / unsupported scheme | `ConfigurationError` | `CONFIG_ERROR` | No (exit `2`) |
+| `3xx` redirect / oversize / disallowed non-loopback HTTP / blocked link-local or metadata destination | `PolicyError` | `POLICY_ERROR` | No (exit `5`) |
 
 - Backoff: `min(10.0, 0.5 * 2**(attempt-1)) + uniform(0.0, 0.25)`, default `max_retries=2` (injectable `sleep` fn for zero-delay unit tests).
 
@@ -226,13 +227,15 @@ Required base fields on every record:
 
 ## 6. Evaluation & Reproducibility Schemas (Pydantic v2)
 
-- **`DatasetCase`**: `id: str` (unique, default `case-XXXX`), `prompt: str` (non-empty), `expected: str | None = None`, `metadata: dict[str, Any] = {}`, `evaluators: list[EvaluatorSpec] | None = None`.
+> **Verified `T005` implementation notes**: All models use `ConfigDict(extra="forbid", frozen=True, strict=True)` (shallow immutability only; nested dicts/lists remain mutable in place). Tuple fields accept JSON arrays via `model_validate_json()`, while `model_validate()` enforces Python `tuple` strictly. `canonical_json_sha256()` sets `allow_nan=False`. `AgentRun.run_id` rejects `""`, `DatasetCase.id` is optional (`None` valid) and rejects `""` when supplied, `EvaluationReport.evaluation_id` and `created_at` remain temporarily nullable until `T011`/`T017`, `AgentBenchmarkSummary` enforces the five cross-field invariants (`total_tokens == prompt_tokens + completion_tokens`, `passed_cases <= total_trials`, `error_count <= total_trials`, `passed_cases + error_count <= total_trials`, `p50_latency_ms <= p95_latency_ms`), and `ComparisonReport.metric_deltas` rejects non-finite floats (`NaN`, `+inf`, `-inf`).
+
+- **`DatasetCase`**: `id: str | None = None` (`min_length=1` when supplied; unique default `case-XXXX` generated in `T018`), `prompt: str` (non-empty), `expected: str | None = None`, `metadata: dict[str, Any] = {}`, `evaluators: list[EvaluatorSpec] | None = None`.
 - **`EvaluatorSpec`**: `name: str`, `version: str`, `config: dict[str, Any]`.
-- **`EvaluationResult`**: `evaluator: str`, `evaluator_version: str`, `passed: bool`, `score: float` (`0.0 <= score <= 1.0`), `reason: str`, `details: dict[str, Any] = {}`.
-- **`EvaluationReport`**: `evaluation_id: str`, `schema_version: str = "1.0"`, `run_id: str`, `manifest_id: str | None`, `results: tuple[EvaluationResult, ...]`, `passed: bool`, `average_score: float`, `created_at: str`.
-- **`RunManifest`** (immutable): `manifest_id`, `schema_version="1.0"`, `kind: "eval"|"benchmark"|"replay"`, `created_at`, `dataset_name`, `dataset_sha256` (over canonical UTF-8 JSON of parsed cases), `case_count`, `source_manifest_id | None`, `evaluator_specs: list[EvaluatorSpec]`, `agent_configs: list[AgentConfigSnapshot]`, `repeats`, `concurrency=1`, `content_mode: "full"|"hash"|"omit"`, `retry_policy`, `environment: {toolkit_version, python_version, platform, git_commit_sha | None}`.
+- **`EvaluationResult`**: `evaluator: str`, `evaluator_version: str | None = None`, `passed: bool`, `score: float` (`0.0 <= score <= 1.0`), `reason: str`, `details: dict[str, Any] = {}`.
+- **`EvaluationReport`**: `evaluation_id: str | None = None` *(target non-null in `T011`/`T017`)*, `schema_version: str = "1.0"`, `run_id: str`, `manifest_id: str | None`, `results: tuple[EvaluationResult, ...]`, `passed: bool`, `average_score: float`, `created_at: str | None = None` *(target non-null in `T011`/`T017`)*.
+- **`RunManifest`** (immutable): `manifest_id`, `schema_version="1.0"`, `kind: "eval"|"benchmark"|"replay"`, `created_at`, `dataset_name`, `dataset_sha256` (over canonical UTF-8 JSON of parsed cases, `allow_nan=False`), `case_count`, `source_manifest_id | None`, `evaluator_specs: list[EvaluatorSpec]`, `agent_configs: list[AgentConfigSnapshot]`, `repeats`, `concurrency=1`, `content_mode: "full"|"hash"|"omit"`, `retry_policy`, `environment: {toolkit_version, python_version, platform, git_commit_sha | None}`.
 - **`AgentBenchmarkSummary`**: `agent_name`, `provider_name`, `requested_model`, `resolved_models: list[str]`, `total_cases`, `total_trials`, `passed_cases`, `error_count`, `pass_rate`, `all_pass_rate`, `mean_score`, `std_dev_score`, `mean_latency_ms`, `p50_latency_ms`, `p95_latency_ms`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd: float | None`.
-- **`ComparisonReport`**: `baseline_id`, `candidate_id`, `dataset_match: bool`, `evaluator_match: bool`, `warnings: list[str]`, `metric_deltas: dict[str, float]`, `cases: {regressed, improved, errored, unchanged}`, `regression_passed: bool`.
+- **`ComparisonReport`**: `baseline_id`, `candidate_id`, `dataset_match: bool`, `evaluator_match: bool`, `warnings: list[str]`, `metric_deltas: dict[str, float]` (finite floats only), `cases: {regressed, improved, errored, unchanged}`, `regression_passed: bool`.
 
 ---
 
@@ -295,7 +298,7 @@ flowchart TD
 | Boundary | Trusted / Untrusted | Enforcement Module | Controls |
 | --- | --- | --- | --- |
 | Local config & env | Semi-trusted local files / env | `core/config.py`, `core/security.py` | Parse TOML with `tomllib`; forbid literal secret keys in config files; `doctor` prints `set: bool` only |
-| Outbound HTTP | Untrusted remote URLs & responses | `providers/http.py`, `core/security.py` | Scheme `http`/`https` only; loopback-only plain `http://` unless `--allow-insecure-http`; block `169.254.169.254` / `metadata.google.internal`; `follow_redirects=False`; explicit timeouts; `10 MiB` body cap; sanitize URL userinfo/query in errors |
+| Outbound HTTP | Untrusted remote URLs & responses | `providers/http.py`, `core/security.py` | Scheme `http`/`https` + non-empty host (`ConfigurationError` otherwise); loopback-only plain `http://` unless `--allow-insecure-http` (mapped directly to `validate_outbound_url(..., allow_insecure_http=...)`, `PolicyError` otherwise); always block `169.254.0.0/16` (incl. IPv4-mapped IPv6) and `metadata.google.internal` (case-insensitive, trailing dot) with no override in `T004`; `T004` does not globally block RFC1918 (preserves Ollama/LAN compatibility; provider-specific/user-configurable private-destination policy is a `T012` design concern); non-mapped IPv6 link-local addresses, IPv6 cloud metadata destinations, and alternative numeric IP encodings are outside `T004` and must be explicitly evaluated in `T012`; in `T012`, the connection MUST be bound to the validated destination so DNS resolution changes or rebinding cannot bypass the SSRF policy (if HTTPX cannot guarantee this, use an explicitly documented fail-closed approach; not claimed in `core/security.py`); `follow_redirects=False`; explicit timeouts; `10 MiB` body cap; sanitize URL userinfo/query in errors |
 | Model outputs & `tool_calls` | Untrusted model output | `agents/runner.py`, `providers/*` | Never execute `tool_calls`; flag `tool_calls_ignored` or raise `PolicyError` (`--strict-no-tools`); truncate `> 1 MiB` output |
 | Telemetry & errors | Internal sinks (may leak secrets) | `observability/logging.py`, `tracing.py`, `core/security.py` | Key-based + value-based scrubbing (`Bearer`, `sk-...`, registered secret values); `stderr`-only logs |
 | Datasets & regexes | Untrusted third-party inputs | `benchmark/dataset.py`, `evaluation/evaluators.py` | Size caps (`50 MiB` JSON, `1 MiB` JSONL line), duplicate-ID rejection, regex syntax/input-length guards |

@@ -6,7 +6,7 @@
 - **Status**: Draft — Pending Clarification & Spec Review
 - **Governing Constitution**: [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md) (`Approved v1.0.0`, ratified `2026-12-25`)
 - **Related Records**: [`specs/000-foundation/spec.md`](../000-foundation/spec.md), [`docs/decisions.md`](../../docs/decisions.md)
-- **Implementation Status**: **NO CODE IMPLEMENTED BY THIS SPEC.** This document defines the complete target MVP contract prior to Phase 1 implementation.
+- **Implementation Status**: Phase 0 (`T001`, `T002`) is complete, pushed, and CI-verified on Python `3.11–3.14`. Phase 1 `T003` (typed error hierarchy), `T004` (centralized security utilities), and `T005` (strict frozen Pydantic v2 models, including adversarial audit and audit-fix pass) are implemented and locally validated (uncommitted; full suite `229 passed`; no remote CI run claimed for `T003`–`T005`). Caller integration for `T004` remains pending in `T008`, `T012`, `T016`, and `T019`; `T005` deferred migration items remain tracked in `T011`, `T013`–`T016`, `T017`, and `T019`. `T006`–`T024` have not started. This document defines the complete target MVP contract.
 
 ---
 
@@ -33,7 +33,7 @@ Identified before finalizing this specification against the approved Constitutio
 
 | ID | Contradiction | Spec Resolution |
 | --- | --- | --- |
-| **C-01** | Constitution mandates `uv`, `pydantic`, `httpx`, `typer`, while existing repo (`e968f8c`), `AGENTS.md`, and `README.md` mandate stdlib-only core (`dataclasses`, `urllib.request`, `argparse`). | Resolved in `ADR-002` / `OQ-01` (Accepted Option B — incremental layer-by-layer migration, validated independently). `T001` declared core deps and `uv.lock` locally (remote CI pending); `AGENTS.md`/`README.md` sync is queued for `T002`. |
+| **C-01** | Constitution mandates `uv`, `pydantic`, `httpx`, `typer`, while existing repo (`e968f8c`), `AGENTS.md`, and `README.md` mandate stdlib-only core (`dataclasses`, `urllib.request`, `argparse`). | Resolved in `ADR-002` / `OQ-01` (Accepted Option B — incremental layer-by-layer migration, validated independently). `T001` (`b6d72a2`, CI pin `5576cd6`) declared core deps, `uv.lock`, and CI; `T002` (`3c29f14`) synchronized `AGENTS.md`, `README.md`, and `docs/architecture.md` (remote CI passed on Python `3.11–3.14`). |
 | **C-02** | MVP excludes dashboards and defers FastAPI as a later optional interface, yet `e968f8c` already contains `src/agentops_toolkit/api/` and `cli/main.py:13` eagerly imports it. | FastAPI/HTTP server is **excluded** from MVP requirements and acceptance criteria. Resolved in `ADR-005` / `OQ-02` (Accepted Option A — freeze `api/app.py` until Phase 5, keep `api/service.py` as facade, remove eager CLI import in `T022`). |
 | **C-03** | Constitution requires *reproducible evaluations*, yet real LLMs (cloud APIs and quantized local models) are inherently non-deterministic even at `temperature=0.0`. | Split reproducibility into: (a) **strict deterministic harness reproducibility** (manifest, hashes, evaluator logic, offline replay, fake-provider tests), and (b) **best-effort LLM repeatability** (recorded model/params/seed, multi-trial variance stats). |
 | **C-04** | *Zero secret leakage* vs. persisting full `prompt`/`output` for debugging and reproducibility (users may paste secrets into prompts or model outputs may echo them). | Guarantee zero leakage of **toolkit-managed credentials** (`api_key`, `Authorization`, configured secret env values, URL credentials) + best-effort regex scrubbing of common token patterns; provide opt-in content-redaction/hash-only persistence mode for sensitive prompts (`A-05`). |
@@ -50,7 +50,7 @@ Identified before finalizing this specification against the approved Constitutio
 | **A-03** | Dataset formats and per-case evaluator config | Support `JSON` array and streaming `JSONL` (no PyYAML dependency in MVP); allow optional per-case `evaluators` override or global suite flags. |
 | **A-04** | Multi-trial pass rule when `repeats > 1` | Report **all three** aggregates (`mean_score`, `pass_rate`, `all_pass` / `pass^k`), default benchmark pass gate = `pass_rate >= threshold` (configurable). |
 | **A-05** | Default storage of user prompt/output text in SQLite | Persist verbatim `prompt`/`output` by default (required for local inspection/replay), with opt-in `--content-mode hash|omit` for sensitive data. |
-| **A-06** | Plain `http://` policy for Ollama vs. remote OpenAI-compatible URLs | Allow `http://` automatically for loopback (`127.0.0.1`, `localhost`, `::1`); require explicit opt-in `--allow-insecure-http` for non-loopback `http://` endpoints; always block link-local metadata IP `169.254.169.254` unless overridden? *(see `SEC-004`)*. |
+| **A-06** | Plain `http://` policy for Ollama vs. remote OpenAI-compatible URLs | **Resolved**: Allow `http://` automatically for loopback (`127.0.0.1`, `localhost`, `::1`); require explicit opt-in via `--allow-insecure-http` (mapped directly to `validate_outbound_url(..., allow_insecure_http=...)`, no second setting) for non-loopback `http://` endpoints (otherwise `PolicyError`, exit `5`). Always block IPv4 `169.254.0.0/16` (including IPv4-mapped IPv6) and `metadata.google.internal` (case-insensitive, trailing-dot variants) with `PolicyError` and no override in `T004`. `T004` does not globally block RFC1918 private addresses (preserving local Ollama/LAN compatibility); provider-specific/user-configurable private-destination policy is a `T012` design concern. *(see `SEC-004` and `ADR-008`)*. |
 | **A-07** | Single-turn vs. multi-turn agent invocation | Core `ProviderRequest` and `BaseAgent` accept `messages: list[Message]`; MVP `PromptAgent` exposes single-turn convenience (`prompt` + optional `system_prompt`). Multi-turn memory loops deferred. |
 | **A-08** | Default HTTP retry count for billed OpenAI-compatible APIs | Default `max_retries = 2` on transient `429`, `502`, `503`, `504`, and connection resets/read timeouts **only** with explicit `Retry-After` honoring and configurable `--max-retries 0` to disable retries. *(Confirm if `0` is preferred for strict billing safety.)* |
 | **A-09** | Storing `ProviderResponse.raw` in SQLite | Do **not** persist `raw` payload by default (saves disk, avoids unexpected vendor fields/secrets); opt-in `--store-raw` with key/pattern redaction. |
@@ -149,7 +149,7 @@ As a security-conscious user, I want the toolkit to reject unsafe URLs, block se
 - **Why P1**: Security-by-design is a non-negotiable Constitution invariant.
 - **Independent Test**: Run negative security tests with `file://` URLs, non-loopback `http://` URLs (without opt-in), redirect responses from mocked servers, embedded `Bearer sk-...` strings in errors, and mock responses containing `tool_calls`.
 - **Acceptance Scenarios**:
-  1. **Given** an OpenAI-compatible provider with `base_url="http://remote.example/v1"` and no `--allow-insecure-http`, **When** initialized or invoked, **Then** it raises `ConfigurationError` (exit code `2`).
+  1. **Given** an OpenAI-compatible provider with `base_url="http://remote.example/v1"` and no `--allow-insecure-http`, **When** initialized or invoked, **Then** it raises `PolicyError` (exit code `5`).
   2. **Given** a provider HTTP response returns `302` redirect to another origin, **When** `follow_redirects` is disabled (default), **Then** the redirect is not followed and no `Authorization` header leaves the original host.
   3. **Given** a provider returns a payload containing `tool_calls`, **When** processed in MVP, **Then** the toolkit **never** executes any tool; it records metadata flag `tool_calls_ignored=true` (or raises `PolicyError` if strict mode requested) and logs a redacted warning.
 
@@ -226,7 +226,7 @@ As a security-conscious user, I want the toolkit to reject unsafe URLs, block se
 
 ### Security & Secrets
 - **FR-040**: System MUST validate outbound HTTP URLs (`http`/`https` only, non-empty host, no embedded `user:pass@` credentials in logged/persisted URLs, no query strings in error labels).
-- **FR-041**: Non-loopback `http://` endpoints MUST be rejected unless explicit opt-in (`allow_insecure_http=True` / `--allow-insecure-http`) is provided. `[NEEDS CLARIFICATION: confirm A-06]`
+- **FR-041**: Non-loopback `http://` endpoints MUST be rejected with `PolicyError` unless explicit opt-in (`--allow-insecure-http`, mapped directly to `validate_outbound_url(..., allow_insecure_http=...)` with no second independent setting) is provided.
 - **FR-042**: HTTP client MUST set `follow_redirects=False` by default so `Authorization` headers cannot be silently forwarded cross-origin.
 - **FR-043**: Secret redaction MUST scrub both sensitive mapping keys **and** sensitive string patterns (configured secret values, `Bearer <tok>`, common key prefixes) across logs, spans, `AgentRun.error`, and CLI error messages.
 - **FR-044**: System MUST enforce configurable upper bounds on HTTP response bytes (default `10 MiB`), stored output characters (default `1 MiB` with explicit `truncated=true` flag), and dataset file size (default `50 MiB` for JSON array; streamed for JSONL).
@@ -250,7 +250,7 @@ As a security-conscious user, I want the toolkit to reject unsafe URLs, block se
 | **NFR-009** | Determinism | Re-running `eval`/`benchmark` with `FakeProvider` produces byte-identical normalized scores, hashes, and manifest configs (excluding volatile `run_id`/`timestamp`/`latency_ms`). |
 | **NFR-010** | Security Hygiene | Zero hardcoded secrets in repo; automated redaction unit tests verify `0` occurrences of test secrets across logs, spans, exceptions, DB rows, and `--json` stdout. |
 | **NFR-011** | Observability Overhead | Tracing + metrics + structured JSON logging add `< 2 ms` median overhead per `AgentRunner.run()` call on `FakeProvider`. |
-| **NFR-012** | Dependency Reproducibility | `uv.lock` committed and CI validates `uv sync --frozen` (`ADR-003` / `OQ-04` implemented locally in `T001`; remote CI verification pending). |
+| **NFR-012** | Dependency Reproducibility | `uv.lock` committed and CI validates `uv sync --frozen` (`ADR-003` / `OQ-04` implemented in `T001` [`b6d72a2`], `setup-uv` pinned in `5576cd6`, and remote CI verified on Python `3.11–3.14`). |
 
 ---
 
@@ -563,9 +563,9 @@ erDiagram
 ## 10. Error Handling & Retry Policies
 
 ### 10.1 Typed Error Hierarchy (`ToolkitError` base)
-- `ConfigurationError` (invalid URL, bad config file, raw secret in config, invalid timeout) → code `CONFIG_ERROR`, exit `2`
+- `ConfigurationError` (malformed URL, missing host, unsupported scheme, bad config file, raw secret in config, invalid timeout) → code `CONFIG_ERROR`, exit `2`
 - `ValidationError` (invalid prompt, malformed dataset, duplicate case ID, invalid regex) → code `VALIDATION_ERROR`, exit `2`
-- `PolicyError` (disallowed non-loopback HTTP, blocked redirect, `--strict-no-tools` violation, response too large) → code `POLICY_ERROR`, exit `5`
+- `PolicyError` (disallowed non-loopback HTTP, blocked link-local/metadata destination, blocked redirect, `--strict-no-tools` violation, response too large) → code `POLICY_ERROR`, exit `5`
 - `NotFoundError` (unknown provider, missing run/benchmark/manifest ID) → code `NOT_FOUND`, exit `2` (or `1` on API later)
 - `StorageError` (DB locked after timeout, corrupt DB, incompatible schema version, immutable overwrite attempt) → code `STORAGE_ERROR`, exit `1`
 - `ProviderError` base:
@@ -593,13 +593,17 @@ erDiagram
 - **SEC-001 (Credential Handling)**: API keys loaded only via environment variables or explicit runtime constructor args; never stored in `.agentops.toml`, SQLite, manifests, traces, `repr()`, logs, or Git.
 - **SEC-002 (Two-Layer Secret Redaction)**:
   1. Key-based redaction for mappings matching `api_key`, `apikey`, `authorization`, `password`, `secret`, `token`, `cookie`, `set_cookie` (exempting exact token-count keys: `prompt_tokens`, `completion_tokens`, `total_tokens`).
-  2. Value-based scrubbing replacing exact known secret strings passed to the logger/runner plus regex patterns (`Bearer\s+[A-Za-z0-9._\-+/=]+`, common provider prefixes such as `sk-[A-Za-z0-9_\-]{12,}`) with `[REDACTED]`.
+  2. Value-based scrubbing replacing exact known secret strings passed to the logger/runner plus regex patterns (`Bearer\s+[A-Za-z0-9._\-+/=]+` case-insensitive, and `(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{12,}`) with `[REDACTED]`. Other provider-specific secret formats require explicit secret registration via `secrets`. *(Implemented in `core/security.py` during `T004`, uncommitted; caller integration remains pending in `T008`, `T012`, `T016`, and `T019`.)*
 - **SEC-003 (Error & URL Sanitization)**: HTTP error messages include only `scheme://host:port/path` (strip `user:pass@` userinfo and `?query=...` string) and HTTP status code; never include full request headers or raw response body by default.
 - **SEC-004 (Transport / SSRF / Redirects)**:
-  - Only `http` and `https` schemes allowed.
-  - Non-loopback `http://` rejected unless explicit `--allow-insecure-http` flag.
+  - Only `http` and `https` schemes with a non-empty host allowed (malformed URL, missing host, or unsupported scheme raises `ConfigurationError`).
+  - Non-loopback `http://` rejected with `PolicyError` unless explicit `--allow-insecure-http` opt-in is given (mapped directly to `validate_outbound_url(..., allow_insecure_http=...)`; no second independent setting).
   - `httpx` client uses `follow_redirects=False` by default (prevents credential forwarding across origins and redirect-based SSRF).
-  - Link-local cloud metadata targets (`169.254.169.254`, `metadata.google.internal`) rejected by default (`PolicyError`).
+  - Complete IPv4 link-local range (`169.254.0.0/16`, after normalizing IPv4-mapped IPv6 addresses) and `metadata.google.internal` (case-insensitive, trailing-dot variants normalized) are always rejected with `PolicyError`, with no override in `T004` (even when `allow_insecure_http=True`).
+  - `T004` must not globally block RFC1918 private addresses (preserving local Ollama/LAN compatibility), but this does not automatically authorize every private destination for every provider; provider-specific and user-configurable destination policy remains a `T012` design concern.
+  - Stdlib-only `core/security.py` does **not** perform DNS resolution and does **not** claim DNS-rebinding protection. In `T012`, the connection **MUST** be bound to the validated destination so that DNS resolution changes or rebinding cannot bypass the SSRF policy; if the selected HTTPX architecture cannot guarantee this, use an explicitly documented fail-closed approach.
+  - Non-mapped IPv6 link-local addresses, IPv6 cloud metadata destinations, and alternative numeric IP encodings are outside the verified `T004` baseline and **MUST** be explicitly evaluated in `T012`.
+  - Caller integration of `core/security.py` remains pending in `T008`, `T012`, `T016`, and `T019`; this does not imply full end-to-end SSRF or DNS-rebinding protection is active today.
   - Explicit connect/read/write/pool timeouts required on every request (`> 0`).
 - **SEC-005 (Resource & Parser Bounds)**:
   - HTTP response body limit default `10 MiB` (reject before full unbounded buffering).
@@ -652,7 +656,7 @@ All default tests run under `pytest` with **zero network access**, **zero API ke
 - **SC-005**: `replay` re-evaluates a stored 10-case benchmark offline with `0` outbound provider calls and preserves previous evaluation rows untouched.
 - **SC-006**: `compare` accurately reports deltas and exits `3` whenever a candidate regression exceeds `--max-regression` or `--max-latency-regression-pct`.
 - **SC-007**: `0` test secrets (`sk-test-...`, `Bearer ...`, header values) appear in captured `stdout`, `stderr`, spans, SQLite rows, manifests, or exported reports across the security test suite.
-- **SC-008**: Attempted remote plain `http://`, metadata IP (`169.254.169.254`), cross-origin redirect, or `tool_calls` execution fails closed with exit code `5` (or flagged ignored with `0` executions).
+- **SC-008**: Attempted remote plain `http://`, link-local/metadata destination (`169.254.0.0/16` or `metadata.google.internal`, incl. normalized IPv4-mapped IPv6 / case-insensitive / trailing-dot variants), cross-origin redirect, or `tool_calls` execution fails closed with exit code `5` (or flagged ignored with `0` executions).
 - **SC-009**: Re-inserting an existing `run_id` raises `StorageError` and leaves `evaluations` count unchanged (`100%` preservation).
 - **SC-010**: Every CLI command supporting `--json` produces valid JSON on `stdout` (`json.loads` succeeds) with `0` log lines mixed into `stdout`.
 - **SC-011**: `agentops --help` completes in `< 500 ms` without importing `fastapi` or `uvicorn`.
@@ -690,6 +694,6 @@ All default tests run under `pytest` with **zero network access**, **zero API ke
 
 - Target users run Python `3.11+` locally on Windows, Linux, or macOS with modest hardware and no required GPU/Docker/cloud accounts.
 - `uv` is the primary development/CI dependency manager while standard PEP 621 `pyproject.toml` keeps `pip install` working.
-- Accepted baseline governance (`docs/decisions.md`, `2026-12-25`): `ADR-002` / `OQ-01` (Option B — incremental layer-by-layer migration, validated independently), `ADR-005` / `OQ-02` (Option A — freeze `api/app.py` until Phase 5, keep `api/service.py` facade), `ADR-009` / `OQ-03` (Option B — retain manually maintained Spec Kit structure; do not run `specify init --here` unless needed), and `ADR-003` / `OQ-04` (`uv.lock` and `uv`-based CI implemented locally in `T001`; remote CI verification pending).
+- Accepted baseline governance (`docs/decisions.md`, `2026-12-25`): `ADR-002` / `OQ-01` (Option B — incremental layer-by-layer migration, validated independently), `ADR-005` / `OQ-02` (Option A — freeze `api/app.py` until Phase 5, keep `api/service.py` facade), `ADR-009` / `OQ-03` (Option B — retain manually maintained Spec Kit structure; do not run `specify init --here` unless needed), and `ADR-003` / `OQ-04` (`uv.lock` and `uv`-based CI implemented in `T001` [`b6d72a2`], `setup-uv` pinned to `v10.4.2` SHA in `5576cd6`, pushed, and remote CI passed on Python `3.11–3.14`; `T002` [`3c29f14`] synchronized `AGENTS.md`, `README.md`, and `docs/architecture.md` and passed remote CI on Python `3.11–3.14`).
 - Optional FastAPI, LLM-as-judge, streaming responses, multi-turn agent loops, tool execution, and any web UI are deferred beyond MVP.
-- All proposed defaults for `A-01`–`A-10` remain open to maintainer override prior to locking this spec from `Draft` to `Approved`.
+- `A-06` is resolved (see `ADR-008` and `SEC-004`); proposed defaults for `A-01`–`A-05` and `A-07`–`A-10` remain open to maintainer override prior to locking this spec from `Draft` to `Approved`.

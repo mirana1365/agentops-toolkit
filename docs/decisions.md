@@ -22,11 +22,11 @@ Statuses: `Accepted` (confirmed by project brief), `Proposed` (recommended defau
   - Option A: Single-PR big-bang migration (rejected — larger blast radius, harder review/rollback).
   - **Option B (Chosen)**: Incremental layer-by-layer migration with independent validation after each layer.
   - Option C: Keep core stdlib-only (rejected — conflicts with approved Constitution v1.0.0).
-- **Consequences**: Temporary coexistence of old and new layers during Phases 1–4 is expected and must stay green after every task (`T003`–`T022`). Update `AGENTS.md` and `README.md` in `T002`.
+- **Consequences**: Temporary coexistence of old and new layers during Phases 1–4 is expected and must stay green after every task (`T003`–`T022`). `AGENTS.md`, `README.md`, and `docs/architecture.md` were synchronized in `T002` (`3c29f14`).
 
 ### ADR-003: `uv` + Committed `uv.lock` for Reproducible Dependency Management
-- **Status**: `Accepted` *(Implemented in `T001`; awaiting push + remote CI verification — see `OQ-04`)*
-- **Context**: `uv 0.13.8` is installed locally; `T001` generated `uv.lock` (37 resolved packages) and updated `.github/workflows/ci.yml` to run `astral-sh/setup-uv@v10` + `uv sync --frozen --extra api --extra dev` + `uv lock --check`.
+- **Status**: `Accepted` *(Implemented in `T001` [`b6d72a2`], `setup-uv` pinned to `v10.4.2` SHA in `5576cd6`, pushed, and remote CI passed on Python `3.11–3.14` — see `OQ-04`)*
+- **Context**: `uv 0.13.8` is installed locally; `T001` (`b6d72a2`) generated `uv.lock` (37 resolved packages) and updated `.github/workflows/ci.yml` to run `uv sync --frozen --extra api --extra dev` + `uv lock --check`, and `5576cd6` pinned `astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951` (`v10.4.2`).
 - **Decision**: Adopt `uv` as the primary dev/CI package manager with a committed `uv.lock`, keeping standard PEP 621 `pyproject.toml` so downstream `pip install` users remain supported.
 - **Consequences**: Deterministic CI and contributor environments; small diff churn when upgrading deps.
 
@@ -57,16 +57,34 @@ Statuses: `Accepted` (confirmed by project brief), `Proposed` (recommended defau
 - **Status**: `Proposed` *(see OQ-06)*
 - **Context**: Current `benchmark/` does not record dataset hashes, evaluator configs/versions, generation params, or environment versions, and `benchmark/__init__.py:190` records `default_model` instead of an overridden model.
 - **Decision**: Every evaluation/benchmark execution emits an immutable manifest capturing dataset SHA-256 hash, evaluator names/configs/versions, resolved model & provider identifiers, generation parameters (`temperature`, `max_tokens`, optional `seed`), `system_prompt` hash, toolkit version, Python version, optional git commit SHA, and UTC timestamp.
+- **`T005` Model Implementation Status (uncommitted, locally validated `2026-12-25` — no remote CI run claimed)**:
+  - All 14 domain/reproducibility models and SHA-256 helpers are implemented in `core/models.py` (with adversarial review and audit-fix pass; `tests/unit/test_core.py`: `109 passed`, full suite: `229 passed`, `ruff check`/`format`, `mypy src`, and `git diff --check` passed).
+  - Verified model contracts: Pydantic v2 `ConfigDict(extra="forbid", frozen=True, strict=True)` (shallow immutability only; nested dicts/lists remain mutable in place); JSON array deserialization handled via `model_validate_json()` (`model_validate()` remains strict on `tuple` fields); `ComparisonReport.metric_deltas` rejects non-finite floats (`NaN`, `+inf`, `-inf`); `canonical_json_sha256()` sets `allow_nan=False`; `AgentBenchmarkSummary` enforces all five cross-field invariants (`total_tokens == prompt_tokens + completion_tokens`, `passed_cases <= total_trials`, `error_count <= total_trials`, `passed_cases + error_count <= total_trials`, `p50_latency_ms <= p95_latency_ms`); `AgentRun.run_id` rejects `""`; `DatasetCase.id` is optional (`None` valid) and rejects `""` when supplied; `EvaluationReport.evaluation_id` and `created_at` remain temporarily nullable until `T011`/`T017`.
+  - Deferred migration obligations remain open in `T011` (v1 `AgentRun` persistence, `cancelled` status and `hash`/`omit` `content_mode` round-trips, `EvaluationReport` identity/timestamp persistence, storage tests), `T013`–`T016` (accurate `usage_reported` reporting in providers and `AgentRunner`), `T017` (`EvaluationReport` identity/timestamp generation and required-field semantics), and `T019` (duplicate `AgentBenchmarkSummary` type between `core` and `benchmark`).
 - **Consequences**: Enables honest comparisons and regression checks; supports multi-trial repeats for stochastic LLMs.
 
 ### ADR-008: Security Baseline (Secrets, HTTP, Tool Execution, Reports)
-- **Status**: `Proposed` *(see OQ-08 & OQ-10)*
+- **Status**: `Proposed` *(`T004` URL/SSRF, error classification, and helper API baseline clarified below; remaining transport/retry items stay open under `OQ-08`, `A-08`, and `OQ-10`)*
 - **Context**: `observability/logging.py` only redacts mapping keys (not secrets embedded in strings/exceptions); `providers/http.py` lacks redirect/size/SSRF rules; external tool execution has no policy spec.
 - **Decision**:
   1. Redact sensitive keys **and** scrub common secret patterns (`Bearer ...`, known key prefixes, configured provider key values) in log/error/trace strings.
   2. Enforce explicit timeouts, `http`/`https` schemes, controlled redirects (no silent credential forwarding across origins), max response byte limit, and documented SSRF posture for remote vs. local Ollama URLs.
   3. Keep external tool execution **disabled** until a dedicated safety ADR/spec is approved.
   4. Escape untrusted values when generating Markdown/CSV reports.
+- **`T004` Clarifications (`core/security.py`, approved `2026-12-25`)**:
+  - **Error classification**: Malformed URLs, missing hosts, and unsupported schemes raise `ConfigurationError`; security policy violations (disallowed non-loopback `http://`, blocked link-local/metadata destinations) raise `PolicyError`.
+  - **SSRF baseline**: Block the complete IPv4 `169.254.0.0/16` link-local range and `metadata.google.internal` (case-insensitive, trailing-dot variants normalized); normalize IPv4-mapped IPv6 addresses before checking blocked destinations.
+  - **RFC1918 private addresses**: `T004` must not globally block RFC1918 private addresses, preserving local Ollama/LAN compatibility. This does not automatically authorize every private destination for every provider; provider-specific and user-configurable destination policy remains a `T012` design concern.
+  - **Metadata override & HTTP option consistency**: No metadata endpoint override in `T004`; metadata and `169.254.0.0/16` destinations remain blocked even when `allow_insecure_http=True`. CLI `--allow-insecure-http` maps directly to the `allow_insecure_http` argument of `validate_outbound_url()` (do not introduce a second independent setting).
+  - **DNS rebinding & connection-time binding (`T012`)**: Do not claim DNS-rebinding protection in stdlib-only `core/security.py`. In `T012`, the connection **MUST** be bound to the validated destination so that DNS resolution changes or rebinding cannot bypass the SSRF policy; if the selected HTTPX architecture cannot guarantee this, use an explicitly documented fail-closed approach.
+  - **Public API**:
+    - `scrub_text(text: str, *, secrets: Collection[str] | None = None) -> str`
+    - `redact_mapping(fields: Mapping[str, Any], *, secrets: Collection[str] | None = None) -> dict[str, Any]` (recursively handles mappings, lists, and tuples while preserving list/tuple structure)
+    - `validate_outbound_url(url: str, *, allow_insecure_http: bool = False) -> str` (returns the validated original URL string)
+    - `truncate_output(text: str, max_chars: int = 1_048_576) -> tuple[str, bool]`
+- **Implementation Status (`T003`/`T004`, uncommitted, locally validated `2026-12-25`)**:
+  - `T003` (`core/errors.py`, `core/__init__.py`, `tests/unit/test_core.py`: `47 passed`) and `T004` (`core/security.py`, additive exports in `core/__init__.py`, `tests/unit/test_security.py`: `98 passed`) pass full local checks (`167 passed`, `ruff check`/`format`, `mypy` across 34 source files, `git diff --check`).
+  - **Remaining limits & obligations**: `validate_outbound_url()` performs no DNS resolution and provides no DNS-rebinding protection; `T012` must bind outbound connections to the validated destination (or implement and document an explicitly fail-closed HTTPX approach); non-mapped IPv6 link-local addresses, IPv6 cloud metadata destinations, and alternative numeric IP encodings are outside the verified `T004` baseline and must be explicitly evaluated in `T012`; RFC1918 private addresses are not globally blocked in `T004` (provider-specific/user-configurable destination policy remains a `T012` concern); `scrub_text()` covers supplied secret values, `Bearer` tokens, and the `sk-` pattern (other provider-specific formats require explicit secret registration); caller integration remains pending in `T008`, `T012`, `T016`, and `T019`.
 - **Consequences**: Strong default security posture with minimal complexity.
 
 ### ADR-009: Spec Kit Initialization Strategy
@@ -99,26 +117,28 @@ Statuses: `Accepted` (confirmed by project brief), `Proposed` (recommended defau
 | **OQ-01** | Migrate existing scaffold to Pydantic + HTTPX + Typer in one PR (A), incrementally (B), or keep stdlib (C)? | **Resolved** (`2026-12-25`) | Option B — incremental layer-by-layer migration, validated independently (`ADR-002`) | Maintainer |
 | **OQ-02** | Keep existing `api/` frozen (A) or remove until Phase 5 (B)? | **Resolved** (`2026-12-25`) | Option A — freeze `api/app.py`, defer API work until Phase 5, keep `api/service.py` facade (`ADR-005`) | Maintainer |
 | **OQ-03** | Run full `specify init --here` (A) or keep minimal manual `.specify/` + `specs/` (B)? | **Resolved** (`2026-12-25`) | Option B — keep manual Spec Kit structure; do not run `specify init --here` unless needed (`ADR-009`) | Maintainer |
-| **OQ-04** | Commit `uv.lock` and switch CI to `uv sync --frozen`? Keep Python `3.11–3.14` matrix? | **Resolved** (`T001`; pending push/CI) | Implemented: `uv.lock` + `uv sync --frozen` + `3.11–3.14` matrix (`ADR-003`) | Maintainer |
+| **OQ-04** | Commit `uv.lock` and switch CI to `uv sync --frozen`? Keep Python `3.11–3.14` matrix? | **Resolved** (`2026-12-25`) | Implemented & CI-verified (`b6d72a2`, `5576cd6`): `uv.lock` + pinned `astral-sh/setup-uv` (`v10.4.2`) + `uv sync --frozen` + `3.11–3.14` matrix (`ADR-003`) | Maintainer |
 | **OQ-05** | SQLite schema migration approach, retention policy, and whether `AgentRun` rows are strictly immutable | No (needed for Phase 1) | `PRAGMA user_version` forward-only migrations; immutable runs (no overwrite); manual `prune` CLI | Maintainer |
 | **OQ-06** | Canonical dataset format (`JSON`, `JSONL`, or `YAML`?) and default repeat count for stochastic models | No (needed for Phase 3) | Support `JSON` array + `JSONL` streaming (no PyYAML dep yet); default `repeats=1`, configurable | Maintainer |
 | **OQ-07** | Token cost tracking: token counts only, or optional user-supplied pricing map? | No (needed for Phase 3) | Token counts in core + optional user-supplied pricing JSON (no hard-coded vendor prices that go stale) | Maintainer |
-| **OQ-08** | HTTP security defaults: max response size, redirect policy, retry count/backoff, private-IP blocking for non-Ollama URLs | No (needed for Phase 1–2) | 10 MiB response cap; `follow_redirects=False` (or strip auth on cross-origin); 2 retries on 429/5xx/network with jitter; explicit opt-in for remote non-HTTPS OpenAI-compat URLs? | Maintainer |
+| **OQ-08** | HTTP security defaults: max response size, redirect policy, retry count/backoff, private-IP blocking for non-Ollama URLs | **Partially Resolved** (`T004` implemented locally, uncommitted; `T012` transport/retry items open) | **Resolved & implemented (`T004`)**: block `169.254.0.0/16` (incl. IPv4-mapped IPv6) and `metadata.google.internal` (case-insensitive, trailing dot) with no override; do not globally block RFC1918 in `T004` (preserves Ollama/LAN compatibility); no DNS-rebinding claim in `core/security.py`; `ConfigurationError` vs. `PolicyError` split; CLI `--allow-insecure-http` maps to `validate_outbound_url(..., allow_insecure_http=...)`. **Still open (`T012`/`A-08`)**: binding outbound connections to the validated destination against DNS resolution changes/rebinding (or an explicitly documented fail-closed HTTPX approach), explicit evaluation of non-mapped IPv6 link-local / IPv6 cloud metadata / alternative numeric IP encodings, provider-specific/user-configurable RFC1918 destination policy, `max_retries` default, and final lock of `10 MiB` cap / `follow_redirects=False`. | Maintainer |
 | **OQ-09** | OSS metadata & repo workflow: `pyproject.toml` author/URLs, PyPI publishing timing, direct push vs. PR-only on `main` | No (needed for Phase 0 closeout) | `[project.urls]` added in `T001`; author name, PyPI timing, and PR-only policy still open | Maintainer |
 | **OQ-10** | Phase 1–3 agent scope: single-turn only vs. multi-turn messages, and streaming vs. non-streaming | No (needed for Phase 1–2) | Keep single-turn `PromptAgent` first + message-list core contract; defer streaming & multi-turn loop to dedicated spec | Maintainer |
 
 ---
 
-## 3. Documented Repo Drift (Scheduled for `T002` and Later Tasks)
+## 3. Documented Repo Drift (T001–T002 Resolved; Remaining Tasks)
 
 Resolved in `T001`:
-- ~~`pyproject.toml`: lacks `[project.urls]` and `pydantic`/`httpx`/`typer` in `dependencies`~~ *(Resolved in `T001`; placeholder author name remains open under `OQ-09`.)*
+- ~~`pyproject.toml`: lacks `[project.urls]` and `pydantic`/`httpx`/`typer` in `dependencies`~~ *(Resolved in `T001` [`b6d72a2`]; placeholder author name remains open under `OQ-09`.)*
 
-Remaining drift intentionally untouched until `T002` (or noted target task):
-- `AGENTS.md`: still states "stdlib only" (conflicts with Constitution v1.0.0 & `pyproject.toml`) — **scheduled for `T002`**.
-- `README.md`: still describes toolkit and CLI as "dependency-free" / "zero-dependency" and lacks `uv sync` instructions — **scheduled for `T002`**.
-- `docs/architecture.md`: refers to nonexistent `BenchmarkResult` in `core` and old stdlib transport/CLI stack — **scheduled for `T002`**.
-- `docs/getting-started.md`: still shows `pip install -e .` / `uv pip install` instead of `uv sync --frozen` — **scheduled for `T024` (or bundle note with `T002` upon approval)**.
+Resolved in `T002` (`3c29f14`):
+- ~~`AGENTS.md`: still states "stdlib only" (conflicts with Constitution v1.0.0 & `pyproject.toml`)~~ *(Resolved in `T002`.)*
+- ~~`README.md`: still describes toolkit and CLI as "dependency-free" / "zero-dependency" and lacks `uv sync` instructions~~ *(Resolved in `T002`.)*
+- ~~`docs/architecture.md`: refers to nonexistent `BenchmarkResult` in `core` and old stdlib transport/CLI stack~~ *(Resolved in `T002`.)*
+
+Remaining drift intentionally untouched until the noted target task:
+- `docs/getting-started.md`: still shows `pip install -e .` / `uv pip install` instead of `uv sync --frozen` — **scheduled for `T024`**.
 - `docs/providers.md:69`: overstates secret-redaction guarantees relative to current key-only redactor — **scheduled for `T024`**.
 - `.pre-commit-config.yaml`: pins `ruff-pre-commit v0.8.6` and `mirrors-mypy v1.13.0` while `uv.lock` resolves `ruff 0.17.8` and `mypy 2.5.0` — **needs follow-up sync task/approval**.
 - `scripts/check.ps1` / `scripts/check.sh`: call bare `ruff`/`mypy`/`pytest` instead of `uv run --no-sync ...` — **needs follow-up sync task/approval**.
