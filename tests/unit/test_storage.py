@@ -36,7 +36,7 @@ def test_in_memory_store_crud() -> None:
 
     report = EvaluationReport(
         run_id="1",
-        results=(EvaluationResult("contains", True, 1.0, "ok"),),
+        results=(EvaluationResult(evaluator="contains", passed=True, score=1.0, reason="ok"),),
         passed=True,
         average_score=1.0,
     )
@@ -60,7 +60,15 @@ def test_sqlite_store_persistence_and_parameterized_queries(tmp_path: Path) -> N
 
     report = EvaluationReport(
         run_id="run-1",
-        results=(EvaluationResult("exact_match", True, 1.0, "matched", {"k": "v"}),),
+        results=(
+            EvaluationResult(
+                evaluator="exact_match",
+                passed=True,
+                score=1.0,
+                reason="matched",
+                details={"k": "v"},
+            ),
+        ),
         passed=True,
         average_score=1.0,
     )
